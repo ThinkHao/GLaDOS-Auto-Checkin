@@ -105,7 +105,7 @@ def main():
             msg = j.get("message", "")
             msg_lower = msg.lower()
 
-            if "got" in msg_lower:
+            if not j.get("repeated") and (str(j.get("code")) == "0" or "got" in msg_lower):
                 ok += 1
                 points = pick_value(j.get("points"))
                 balance = pick_value(
@@ -115,7 +115,7 @@ def main():
                     balance,
                 )
                 status = "✅ 成功"
-            elif "repeat" in msg_lower or "already" in msg_lower:
+            elif j.get("repeated") or "repeat" in msg_lower or "already" in msg_lower:
                 repeat += 1
                 points = pick_value(j.get("points"), "0")
                 balance = pick_value(
@@ -127,7 +127,13 @@ def main():
                 status = "🔁 已签到"
             else:
                 fail += 1
-                status = "❌ 失败"
+                reason = j.get("reason")
+                if reason not in ("turnstile", "device-mismatch", "challenge", "proof", "nonce"):
+                    reason = "unknown"
+                code = j.get("code")
+                if not isinstance(code, int):
+                    code = "-"
+                status = f"❌ 失败 HTTP {r.status_code} code={code} reason={reason}"
 
             # 状态接口（允许失败）
             s = session.get(STATUS_URL, headers=headers, timeout=TIMEOUT)
@@ -150,8 +156,11 @@ def main():
     title = f"GLaDOS 签到完成 ✅{ok} ❌{fail} 🔁{repeat}"
     content = "\n".join(lines)
 
-    print(content)
+    for line in lines:
+        print(line.split(" | ", 1)[1])
     push(sckey, title, content)
+    if fail:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
