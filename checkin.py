@@ -1,5 +1,5 @@
 import os
-import json
+from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
 import time
 import random
 import requests
@@ -21,7 +21,36 @@ HEADERS_BASE = {
     "content-type": "application/json;charset=UTF-8",
 }
 
-PAYLOAD = {"token": "glados.cloud"}
+def checkin(cookie):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = browser.new_context()
+        context.add_cookies([
+            {"name": name.strip(), "value": value.strip(), "url": "https://glados.cloud/", "secure": True}
+            for part in cookie.split(";")
+            for name, sep, value in [part.partition("=")]
+            if sep and name.strip()
+        ])
+        page = context.new_page()
+        page.goto(HEADERS_BASE["referer"], wait_until="domcontentloaded")
+        button = page.locator("button.ckb")
+        try:
+            button.wait_for(timeout=20000)
+        except BrowserTimeout:
+            return {"reason": "login-or-page"}, "-"
+        try:
+            with page.expect_response(
+                lambda r: r.url == CHECKIN_URL and r.request.method == "POST",
+                timeout=55000,
+            ) as response:
+                button.click(timeout=40000)
+            r = response.value
+            return safe_json(r), r.status
+        except BrowserTimeout:
+            return {"reason": "verification-or-timeout"}, "-"
+
+
+
 TIMEOUT = 10
 
 
@@ -94,14 +123,7 @@ def main():
         days = "-"
 
         try:
-            r = session.post(
-                CHECKIN_URL,
-                headers=headers,
-                data=json.dumps(PAYLOAD),
-                timeout=TIMEOUT,
-            )
-
-            j = safe_json(r)
+            j, http_status = checkin(cookie)
             msg = j.get("message", "")
             msg_lower = msg.lower()
 
@@ -128,12 +150,12 @@ def main():
             else:
                 fail += 1
                 reason = j.get("reason")
-                if reason not in ("turnstile", "device-mismatch", "challenge", "proof", "nonce"):
+                if reason not in ("turnstile", "device-mismatch", "login-or-page", "verification-or-timeout"):
                     reason = "unknown"
                 code = j.get("code")
                 if not isinstance(code, int):
                     code = "-"
-                status = f"❌ 失败 HTTP {r.status_code} code={code} reason={reason}"
+                status = f"❌ 失败 HTTP {http_status} code={code} reason={reason}"
 
             # 状态接口（允许失败）
             s = session.get(STATUS_URL, headers=headers, timeout=TIMEOUT)
@@ -144,7 +166,8 @@ def main():
             balance = pick_value(sj.get("balance"), sj.get("points"), balance)
             balance = to_integer_string(balance)
 
-        except Exception:
+        except Exception as exc:
+            print(type(exc).__name__)
             fail += 1
             status = "❌ 异常"
 

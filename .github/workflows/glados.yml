@@ -20,7 +20,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests pypushdeer
+          pip install requests pypushdeer playwright
+          python -m playwright install chromium --only-shell
 
       - name: Run checkin
         run: python checkin.py
