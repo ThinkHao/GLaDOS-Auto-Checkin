@@ -1,4 +1,5 @@
 import os
+import re
 from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
 import time
 import random
@@ -150,6 +151,10 @@ def main():
             else:
                 fail += 1
                 reason = j.get("reason")
+                # Only expose known diagnostic words in public workflow logs.
+                words = set(re.findall(r"[a-z]+", f"{reason} {msg}".lower()))
+                known = set("device mismatch login browser challenge failed verification verify expired invalid cookie turnstile network ip proxy vpn datacenter hosting automation automated blocked request checkin risk security client proof nonce token unsupported version update refresh page app official abnormal retry later limit rate forbidden denied suspicious environment detected web human agent error required javascript signature bot cloudflare busy server".split())
+                print("diagnostics:", sorted(words & known))
                 if reason not in ("turnstile", "device-mismatch", "login-or-page", "verification-or-timeout"):
                     reason = "unknown"
                 code = j.get("code")
