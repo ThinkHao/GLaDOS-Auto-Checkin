@@ -78,7 +78,7 @@ def main():
 
     if not cookies:
         push(sckey, "GLaDOS 签到", "❌ 未检测到 COOKIES")
-        return
+        raise SystemExit(1)
 
     session = requests.Session()
     ok = fail = repeat = 0
@@ -102,10 +102,10 @@ def main():
             )
 
             j = safe_json(r)
-            msg = j.get("message", "")
+            msg = j.get("message") or ""
             msg_lower = msg.lower()
 
-            if not j.get("repeated") and (str(j.get("code")) == "0" or "got" in msg_lower):
+            if not j.get("repeated") and (str(j.get("code")) == "0" or ("code" not in j and "got" in msg_lower)):
                 ok += 1
                 points = pick_value(j.get("points"))
                 balance = pick_value(
@@ -128,14 +128,24 @@ def main():
             else:
                 fail += 1
                 reason = j.get("reason")
-                if reason not in ("turnstile", "device-mismatch", "challenge", "proof", "nonce"):
+                if reason == "bot" or "bot" in msg_lower:
+                    reason = "bot"
+                if reason not in ("bot", "turnstile", "device-mismatch", "challenge", "proof", "nonce"):
                     reason = "unknown"
                 code = j.get("code")
                 if not isinstance(code, int):
                     code = "-"
                 status = f"❌ 失败 HTTP {r.status_code} code={code} reason={reason}"
 
-            # 状态接口（允许失败）
+                if reason in ("bot", "turnstile", "device-mismatch"):
+                    status += " 请用登录设备打开 https://glados.cloud/console/checkin 完成签到"
+
+        except Exception:
+            fail += 1
+            status = "❌ 签到请求异常"
+
+        # 状态查询失败不影响签到结果
+        try:
             s = session.get(STATUS_URL, headers=headers, timeout=TIMEOUT)
             sj = safe_json(s).get("data") or {}
             email = sj.get("email", email)
@@ -145,8 +155,7 @@ def main():
             balance = to_integer_string(balance)
 
         except Exception:
-            fail += 1
-            status = "❌ 异常"
+            pass
 
         lines.append(
             f"{idx}. {email} | {status} | P:{points} | 累计:{balance} | 剩余:{days}"
