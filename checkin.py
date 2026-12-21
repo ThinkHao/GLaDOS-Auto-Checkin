@@ -1,175 +1,95 @@
 import os
-import json
-import time
-import random
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
 import requests
-from decimal import Decimal, InvalidOperation
 from pypushdeer import PushDeer
 
 
-CHECKIN_URL = "https://glados.cloud/api/user/checkin"
-STATUS_URL = "https://glados.cloud/api/user/status"
-
-HEADERS_BASE = {
-    "origin": "https://glados.cloud",
-    "referer": "https://glados.cloud/console/checkin",
-    "user-agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "content-type": "application/json;charset=UTF-8",
-}
-
-PAYLOAD = {"token": "glados.cloud"}
-TIMEOUT = 10
+PAGE = "https://glados.cloud/console/checkin"
+BEIJING = timezone(timedelta(hours=8))
+LABELS = {"system:checkin", "checkin", "check-in", "check_in"}
 
 
-def push(sckey: str, title: str, text: str):
-    if sckey:
-        PushDeer(pushkey=sckey).send_text(title, desp=text)
+def read_api(cookie, endpoint):
+    response = requests.get(
+        f"https://glados.cloud/api/user/{endpoint}",
+        headers={"Cookie": cookie, "Referer": PAGE},
+        timeout=15,
+        allow_redirects=False,
+    )
+    if response.status_code in (401, 403):
+        raise PermissionError
+    response.raise_for_status()
+    data = response.json()
+    if str(data.get("code")) != "0":
+        raise ValueError
+    return data
 
 
-def safe_json(resp):
+def check_account(cookie, today):
+    points = read_api(cookie, "points")
+    history = points["history"]
+    if not isinstance(history, list):
+        raise ValueError
+    for entry in history:
+        if entry["business"].strip().lower() not in LABELS:
+            continue
+        day = datetime.fromtimestamp(int(entry["time"]) / 1000, BEIJING).date()
+        if day == today and Decimal(str(entry["change"])) > 0:
+            return "今日已签到", True
+
+    days = "未知"
     try:
-        return resp.json()
-    except Exception:
-        return {}
-
-
-def pick_value(*values):
-    for v in values:
-        if v is not None and v != "":
-            return v
-    return "-"
-
-
-
-
-def to_integer_string(value):
-    if value in (None, "", "-"):
-        return "-"
-
-    try:
-        return str(int(Decimal(str(value))))
-    except (InvalidOperation, ValueError):
-        return str(value).split(".")[0] or "-"
-
-
-def extract_balance_from_checkin(data):
-    if not isinstance(data, dict):
-        return "-"
-
-    records = data.get("list")
-    if not isinstance(records, list) or not records:
-        return "-"
-
-    latest = records[0]
-    if not isinstance(latest, dict):
-        return "-"
-
-    return pick_value(latest.get("balance"))
+        status = read_api(cookie, "status")["data"]
+        days = f'{int(Decimal(str(status["leftDays"])))} 天'
+    except (requests.RequestException, PermissionError, KeyError, ValueError, TypeError, ArithmeticError):
+        pass
+    balance = int(Decimal(str(points["points"])))
+    return f"未查到今日签到奖励，剩余 {days}，累计 {balance} 积分", False
 
 
 def main():
-    sckey = os.getenv("SENDKEY", "")
-    cookies_env = os.getenv("COOKIES", "")
-    cookies = [c.strip() for c in cookies_env.split("&") if c.strip()]
-
-    if not cookies:
-        push(sckey, "GLaDOS 签到", "❌ 未检测到 COOKIES")
-        raise SystemExit(1)
-
-    session = requests.Session()
-    ok = fail = repeat = 0
+    key = os.getenv("SENDKEY")
+    if not key:
+        raise SystemExit("缺少 SENDKEY")
+    test = os.getenv("TEST_PUSH") == "true"
+    cookies = [c.strip() for c in os.getenv("COOKIES", "").split("&") if c.strip()]
+    today = datetime.now(BEIJING).date()
     lines = []
-
-    for idx, cookie in enumerate(cookies, 1):
-        headers = dict(HEADERS_BASE)
-        headers["cookie"] = cookie
-
-        email = "unknown"
-        points = "-"
-        balance = "-"
-        days = "-"
-
+    failed = not cookies
+    if not cookies:
+        lines.append("请配置 COOKIES")
+    for index, cookie in enumerate(cookies, 1):
         try:
-            r = session.post(
-                CHECKIN_URL,
-                headers=headers,
-                data=json.dumps(PAYLOAD),
-                timeout=TIMEOUT,
-            )
+            message, done = check_account(cookie, today)
+            print(f"账号 {index}：" + ("今日已签到" if done else "未查到今日签到奖励"))
+            if done and not test:
+                continue
+        except PermissionError:
+            message = "访问被拒绝，请检查登录状态和 COOKIES"
+            failed = True
+        except Exception as exc:
+            print(f"账号 {index} 查询异常：{type(exc).__name__}")
+            message = "无法确认签到状态，请检查 COOKIES 或稍后重试"
+            failed = True
+        lines.append(f"账号 {index}：{message}")
 
-            j = safe_json(r)
-            msg = j.get("message") or ""
-            msg_lower = msg.lower()
-
-            if not j.get("repeated") and (str(j.get("code")) == "0" or ("code" not in j and "got" in msg_lower)):
-                ok += 1
-                points = pick_value(j.get("points"))
-                balance = pick_value(
-                    j.get("balance"),
-                    extract_balance_from_checkin(j),
-                    j.get("points"),
-                    balance,
-                )
-                status = "✅ 成功"
-            elif j.get("repeated") or "repeat" in msg_lower or "already" in msg_lower:
-                repeat += 1
-                points = pick_value(j.get("points"), "0")
-                balance = pick_value(
-                    j.get("balance"),
-                    extract_balance_from_checkin(j),
-                    j.get("points"),
-                    balance,
-                )
-                status = "🔁 已签到"
-            else:
-                fail += 1
-                reason = j.get("reason")
-                if reason == "bot" or "bot" in msg_lower:
-                    reason = "bot"
-                if reason not in ("bot", "turnstile", "device-mismatch", "challenge", "proof", "nonce"):
-                    reason = "unknown"
-                code = j.get("code")
-                if not isinstance(code, int):
-                    code = "-"
-                status = f"❌ 失败 HTTP {r.status_code} code={code} reason={reason}"
-
-                if reason in ("bot", "turnstile", "device-mismatch"):
-                    status += " 请用登录设备打开 https://glados.cloud/console/checkin 完成签到"
-
-        except Exception:
-            fail += 1
-            status = "❌ 签到请求异常"
-
-        # 状态查询失败不影响签到结果
-        try:
-            s = session.get(STATUS_URL, headers=headers, timeout=TIMEOUT)
-            sj = safe_json(s).get("data") or {}
-            email = sj.get("email", email)
-            if sj.get("leftDays") is not None:
-                days = f"{int(float(sj['leftDays']))} 天"
-            balance = pick_value(sj.get("balance"), sj.get("points"), balance)
-            balance = to_integer_string(balance)
-
-        except Exception:
-            pass
-
-        lines.append(
-            f"{idx}. {email} | {status} | P:{points} | 累计:{balance} | 剩余:{days}"
-        )
-        time.sleep(random.uniform(1, 2))
-
-    title = f"GLaDOS 签到完成 ✅{ok} ❌{fail} 🔁{repeat}"
-    content = "\n".join(lines)
-
-    for line in lines:
-        print(line.split(" | ", 1)[1])
-    push(sckey, title, content)
-    if fail:
-        raise SystemExit(1)
+    if not lines:
+        return
+    title = "GLaDOS 签到状态异常" if failed else "GLaDOS 今日待签到"
+    if test:
+        title = "【测试】GLaDOS 签到链接"
+    body = f"[点击前往签到]({PAGE})\n\n" + "\n\n".join(lines)
+    try:
+        sent = PushDeer(pushkey=key).send_markdown(title, desp=body)
+    except Exception:
+        raise SystemExit("PushDeer 请求异常") from None
+    if not sent:
+        raise SystemExit("PushDeer 未确认发送成功")
+    print("PushDeer 已确认发送" + ("（测试）" if test else ""))
+    if failed:
+        raise SystemExit("签到状态查询失败")
 
 
 if __name__ == "__main__":

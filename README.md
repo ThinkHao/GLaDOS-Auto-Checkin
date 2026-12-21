@@ -1,25 +1,12 @@
-# 📌 GLaDOS  自动签到
+# GLaDOS 签到提醒
 
-一个基于 **GitHub Actions** 的 **GLaDOS 自动签到脚本**。
- **无需服务器、无需编程基础**，每天自动帮你签到。
-
-------
-
-## ✨ 功能说明
-
-- ✅ **每天自动签到**
-- 🔁 **已签到自动识别，不会报错**
-- 👥 **支持多个账号**
-- 📬 **可选签到结果推送（PushDeer）**
-- 🆓 **完全免费，使用 GitHub Actions**
-
-------
+GitHub Actions 只读查询积分流水，不提交签到。北京时间当天有签到正积分记录时静默，否则通过 PushDeer 提醒打开[官网签到页](https://glados.cloud/console/checkin)。流水可能延迟或不完整，请以官网为准。查询失败会提示检查登录状态，并将工作流标为失败。
 
 ## 📂 项目结构
 
 ```
 .
-├── checkin.py                 # 签到脚本（不用动）
+├── checkin.py                 # 提醒脚本（不用动）
 └── .github/workflows/
     └── glados.yml              # GitHub Actions 配置（不用动）
 ```
@@ -74,9 +61,9 @@ koa:sess=xxxxxx; koa:sess.sig=yyyyyy
 
 ------
 
-### （可选）第四步：开启签到结果推送
+### 第四步：配置 PushDeer（必填）
 
-如果你想每天收到签到通知（可选）：
+
 
 1. 注册 PushDeer：https://www.pushdeer.com
 2. 获取你的 `SENDKEY`
@@ -85,7 +72,7 @@ koa:sess=xxxxxx; koa:sess.sig=yyyyyy
 - **Name**：`SENDKEY`
 - **Value**：你的 PushDeer key
 
-不填也没关系，只是不会推送。
+
 
 ------
 
@@ -109,16 +96,8 @@ cookie_账号1 & cookie_账号2 & cookie_账号3
 
 ------
 
-## ⏰ 自动签到时间说明
+## 提醒时间与测试
 
-项目默认设置为：
+每天北京时间 09:00 和 21:00 各检查一次，GitHub 调度可能延迟。多个账号合并为一条消息。
 
-```
-每天 UTC 04:00 自动运行
-```
-
-换算成北京时间：
-
-> 🕛 **每天中午 12 点自动签到**
-
-你无需做任何操作，它会每天自动运行。
+在 Actions → GLaDOS Checkin Reminder → Run workflow 中勾选测试选项，可在已签到时发送一条带链接的测试消息。默认不勾选，按正常提醒规则运行。

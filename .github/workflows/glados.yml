@@ -1,9 +1,14 @@
-name: GLaDOS Auto Checkin
+name: GLaDOS Checkin Reminder
 
 on:
   workflow_dispatch:
+    inputs:
+      test_push:
+        description: '发送一条 PushDeer 测试消息（已签到也发送）'
+        type: boolean
+        default: false
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '0 1,13 * * *'
 
 jobs:
   checkin:
@@ -22,8 +27,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests pypushdeer
 
-      - name: Run checkin
+      - name: Check status and notify
         run: python checkin.py
         env:
+          TEST_PUSH: ${{ inputs.test_push || 'false' }}
           SENDKEY: ${{ secrets.SENDKEY }}
           COOKIES: ${{ secrets.COOKIES }}
